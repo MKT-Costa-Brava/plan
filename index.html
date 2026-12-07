@@ -716,6 +716,10 @@ body.cb-auth-ready #app{visibility:visible;}
   </div>
 </div>
 
+<div class="view-page" id="vPlanner" style="flex-direction:column;background:#FAFBFC;">
+  <iframe id="plannerFrame" src="planner.html" style="border:0;width:100%;height:100%;flex:1;display:block;" title="Planner MKT"></iframe>
+</div>
+
 <div class="view-page" id="vMaturidade">
   <div class="page-scroll">
     <div class="section">
@@ -1065,7 +1069,7 @@ function deleteSeg(i){
 }
 function closeEdit(){document.getElementById('editPanel').classList.remove('open');document.getElementById('editOv').classList.remove('open');}
 let currentView='gantt';
-const VIEWS={gantt:'vGantt',raci:'vRaci',visao:'vVisao',equipe:'vEquipe',fases:'vFases',cadencia:'vCadencia',maturidade:'vMaturidade'};
+const VIEWS={gantt:'vGantt',raci:'vRaci',visao:'vVisao',equipe:'vEquipe',fases:'vFases',cadencia:'vCadencia',maturidade:'vMaturidade',planner:'vPlanner'};
 function setView(v){currentView=v;document.querySelectorAll('.view-page').forEach(el=>el.classList.remove('active'));document.getElementById(VIEWS[v]).classList.add('active');document.querySelectorAll('.nav-tab').forEach(t=>t.classList.remove('active'));document.querySelectorAll('.nav-tab').forEach(t=>{if(t.getAttribute('onclick')&&t.getAttribute('onclick').includes("'"+v+"'"))t.classList.add('active');});document.getElementById('ganttControls').style.display=(v==='gantt')?'flex':'none';if(v==='raci')buildRaciTable();if(v==='visao')buildRoadmapTable();}
 let roadmapBuilt=false;
 function buildRoadmapTable(){if(roadmapBuilt)return;roadmapBuilt=true;const months=[{n:'Mai',y:2026,c:'#0F2037'},{n:'Jun',y:2026,c:'#1C3450'},{n:'Jul',y:2026,c:'#0F2037'},{n:'Ago',y:2026,c:'#1C3450'},{n:'Set',y:2026,c:'#0F2037'},{n:'Out',y:2026,c:'#1C3450'},{n:'Nov',y:2026,c:'#0F2037'},{n:'Dez',y:2026,c:'#1C3450'},{n:'Jan',y:2027,c:'#0F2037'},{n:'Fev',y:2027,c:'#1C3450'},{n:'Mar',y:2027,c:'#0F2037'},{n:'Abr',y:2027,c:'#1C3450'}];function getCell(task,mi){const md=new Date(months[mi].y,['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'].indexOf(months[mi].n),1);const me=new Date(md.getFullYear(),md.getMonth()+1,0);const rawSegs=task.segs;let cells=['','','',''];rawSegs.forEach(seg=>{const expanded=expandOccs(seg);expanded.forEach(es=>{const sd=pd(es.s),ed=pd(es.e);if(ed<md||sd>me)return;for(let w=0;w<4;w++){const ws=new Date(md.getFullYear(),md.getMonth(),w*7+1);const we=new Date(md.getFullYear(),md.getMonth(),Math.min((w+1)*7,me.getDate()));if(sd<=we&&ed>=ws){const t=es.t;cells[w]=t==='occ'?'occ':(cells[w]||t);}}});});return cells;}let h='<table class="roadmap-table"><thead>';h+=`<tr><th class="lbl-col">Iniciativa</th>`;months.forEach(m=>{h+=`<th colspan="4" style="background:${m.c};">${m.n}'${String(m.y).slice(2)}</th>`;});h+=`</tr><tr><th class="lbl-week"></th>`;months.forEach((_,mi)=>{['S1','S2','S3','S4'].forEach((w,wi)=>{h+=`<th class="${wi===3?'month-end':''}" style="background:${mi%2===0?'#243B55':'#1C3450'}">${w}</th>`;});});h+='</tr></thead><tbody>';const taskGroups=[];let curGroup=null;TASKS.forEach(t=>{if(t.G){curGroup={g:t.G,tasks:[]};taskGroups.push(curGroup);}else if(curGroup){curGroup.tasks.push(t);}});taskGroups.forEach(grp=>{h+=`<tr class="cat-row"><td>${grp.g}</td><td colspan="${months.length*4}"></td></tr>`;grp.tasks.forEach(task=>{h+=`<tr class="data-row"><td class="row-label">${task.n}</td>`;months.forEach((m,mi)=>{const cells=getCell(task,mi);cells.forEach((c,wi)=>{const mend=wi===3?' m-end':'';let inner='';if(c==='build')inner=`<span class="cell-bar bar-build">B</span>`;else if(c==='launch')inner=`<span class="cell-bar bar-launch">L</span>`;else if(c==='run')inner=`<span class="cell-bar bar-run">▬</span>`;else if(c==='occ')inner=`<span class="bar-occ-sm"></span>`;h+=`<td class="month-cell${mend}">${inner}</td>`;});});h+='</tr>';});});h+='</tbody></table>';document.getElementById('roadmapWrap').innerHTML=h;}
@@ -1379,10 +1383,21 @@ document.addEventListener('DOMContentLoaded',()=>{
     clearTimeout(saveTimer);
     saveTimer = setTimeout(doSave, 700);
   }
+  window.cbScheduleSave = scheduleSave;
+  window.cbMarkDirty = function(){
+    if (typeof window.cbSnapshotCurrentScenario === 'function') window.cbSnapshotCurrentScenario();
+    pendingSave = true;
+    if (initialLoadDone){
+      setPill('Salvando…', 'saving');
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(doSave, 700);
+    }
+  };
 
   async function doSave(){
     if (!pendingSave) return;
     pendingSave = false;
+    if (typeof window.cbSnapshotCurrentScenario === 'function') window.cbSnapshotCurrentScenario();
     const cur = snapshot();
     try {
       const { error } = await sb
@@ -1392,7 +1407,12 @@ document.addEventListener('DOMContentLoaded',()=>{
           raci_data: RACI_DATA,
           team: window.TEAM || [],
           branding: window.cbBrand || {},
-          raci_meta: { cols: RACI_COLS, groups: RACI_COL_GROUPS }
+          raci_meta: {
+            cols: RACI_COLS,
+            groups: RACI_COL_GROUPS,
+            scenarios: Array.isArray(window.RACI_SCENARIOS) ? window.RACI_SCENARIOS : [],
+            current: window.CURRENT_SCENARIO_ID || 'default'
+          }
         })
         .eq('id', cfg.ROW_ID || 'main');
       if (error) throw error;
@@ -1439,6 +1459,13 @@ document.addEventListener('DOMContentLoaded',()=>{
             data.raci_meta.groups.forEach(g => RACI_COL_GROUPS.push(g));
           }
         }
+        if (Array.isArray(data.raci_meta.scenarios) && data.raci_meta.scenarios.length){
+          window.RACI_SCENARIOS = data.raci_meta.scenarios;
+        }
+        if (typeof data.raci_meta.current === 'string' && data.raci_meta.current){
+          window.CURRENT_SCENARIO_ID = data.raci_meta.current;
+        }
+        if (typeof window.cbApplyCurrentScenario === 'function') window.cbApplyCurrentScenario({ silent: true });
       }
       // Re-render tudo
       if (typeof renderHeader === 'function') renderHeader();
@@ -7887,7 +7914,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     ], actions:false },
     home: { views:[], actions:false, welcome:true },
   };
-  const VIEW2GROUP = { gantt:'plano', raci:'plano', equipe:'plano', fases:'plano', cadencia:'plano', visao:'dashboard' };
+  const VIEW2GROUP = { gantt:'plano', raci:'plano', equipe:'plano', fases:'plano', cadencia:'plano', planner:'plano', visao:'dashboard' };
   let cur = 'plano';
 
   function render(){
@@ -8037,6 +8064,209 @@ document.addEventListener('DOMContentLoaded',()=>{
 })();
 </script>
 
+<script id="cb-raci-scenarios">
+/* ╔══════════════════════════════════════════════════════════════════════╗
+   ║  RACI · Cenários (mesmas linhas, atribuições variam por cenário)     ║
+   ╚══════════════════════════════════════════════════════════════════════╝ */
+(function cbRaciScenarios(){
+  const DEFAULT_ID = 'default';
+  const DEFAULT_NAME = 'Cenário Base';
+
+  function uid(){
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return 'sc-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  }
+
+  // Garante window.RACI_SCENARIOS com pelo menos o cenário Base
+  function ensureScenarios(){
+    if (!Array.isArray(window.RACI_SCENARIOS) || !window.RACI_SCENARIOS.length){
+      window.RACI_SCENARIOS = [{ id: DEFAULT_ID, name: DEFAULT_NAME, cells: {} }];
+    }
+    if (!window.CURRENT_SCENARIO_ID || !window.RACI_SCENARIOS.find(s => s.id === window.CURRENT_SCENARIO_ID)){
+      window.CURRENT_SCENARIO_ID = window.RACI_SCENARIOS[0].id;
+    }
+  }
+
+  // Dá id estável a cada activity row de RACI_DATA
+  function ensureActIds(){
+    if (typeof RACI_DATA === 'undefined' || !Array.isArray(RACI_DATA)) return;
+    RACI_DATA.forEach(row => {
+      if (row && !row.g && !row.section && !row.__id){
+        row.__id = uid();
+      }
+    });
+  }
+
+  function currentScenario(){
+    ensureScenarios();
+    return window.RACI_SCENARIOS.find(s => s.id === window.CURRENT_SCENARIO_ID) || window.RACI_SCENARIOS[0];
+  }
+
+  // Grava o v atual de cada activity row no cenário ativo (snapshot)
+  window.cbSnapshotCurrentScenario = function(){
+    if (typeof RACI_DATA === 'undefined') return;
+    ensureScenarios();
+    ensureActIds();
+    const sc = currentScenario();
+    if (!sc.cells) sc.cells = {};
+    RACI_DATA.forEach(row => {
+      if (row && !row.g && !row.section && row.__id){
+        sc.cells[row.__id] = Array.isArray(row.v) ? row.v.slice() : [];
+      }
+    });
+  };
+
+  // Aplica o cenário atual em RACI_DATA[i].v (sem snapshotar o anterior)
+  window.cbApplyCurrentScenario = function(opts){
+    opts = opts || {};
+    if (typeof RACI_DATA === 'undefined' || typeof RACI_COLS === 'undefined') return;
+    ensureScenarios();
+    ensureActIds();
+    const sc = currentScenario();
+    const cells = sc.cells || {};
+    RACI_DATA.forEach(row => {
+      if (row && !row.g && !row.section && row.__id){
+        const stored = cells[row.__id];
+        row.v = Array.isArray(stored) ? stored.slice() : new Array(RACI_COLS.length).fill('');
+      }
+    });
+    if (!opts.silent){
+      if (typeof raciBuilt !== 'undefined'){ raciBuilt = false; }
+      if (typeof buildRaciTable === 'function') buildRaciTable();
+      renderScenarioSelect();
+    }
+  };
+
+  // Troca de cenário: snapshot do anterior → troca → aplica novo
+  window.cbSwitchScenario = function(id){
+    ensureScenarios();
+    if (!window.RACI_SCENARIOS.find(s => s.id === id)) return;
+    window.cbSnapshotCurrentScenario();
+    window.CURRENT_SCENARIO_ID = id;
+    window.cbApplyCurrentScenario();
+    triggerSave();
+  };
+
+  window.cbNewScenario = function(opts){
+    opts = opts || {};
+    ensureScenarios();
+    window.cbSnapshotCurrentScenario();
+    const base = opts.duplicate ? JSON.parse(JSON.stringify(currentScenario().cells || {})) : {};
+    const name = (opts.name || prompt(opts.duplicate ? 'Nome do novo cenário (duplicando o atual):' : 'Nome do novo cenário:', opts.duplicate ? (currentScenario().name + ' (cópia)') : 'Novo cenário') || '').trim();
+    if (!name) return;
+    const sc = { id: uid(), name, cells: base };
+    window.RACI_SCENARIOS.push(sc);
+    window.CURRENT_SCENARIO_ID = sc.id;
+    window.cbApplyCurrentScenario();
+    triggerSave();
+  };
+
+  window.cbRenameScenario = function(){
+    ensureScenarios();
+    const sc = currentScenario();
+    const name = (prompt('Renomear cenário:', sc.name) || '').trim();
+    if (!name || name === sc.name) return;
+    sc.name = name;
+    renderScenarioSelect();
+    triggerSave();
+  };
+
+  window.cbDeleteScenario = function(){
+    ensureScenarios();
+    if (window.RACI_SCENARIOS.length <= 1){
+      alert('Mantenha pelo menos 1 cenário.');
+      return;
+    }
+    const sc = currentScenario();
+    if (!confirm(`Excluir o cenário "${sc.name}"? As atribuições deste cenário serão perdidas.`)) return;
+    const idx = window.RACI_SCENARIOS.findIndex(s => s.id === sc.id);
+    window.RACI_SCENARIOS.splice(idx, 1);
+    window.CURRENT_SCENARIO_ID = window.RACI_SCENARIOS[0].id;
+    window.cbApplyCurrentScenario();
+    triggerSave();
+  };
+
+  function triggerSave(){
+    if (typeof window.cbMarkDirty === 'function') window.cbMarkDirty();
+    else if (typeof window.cbScheduleSave === 'function') window.cbScheduleSave();
+  }
+
+  // UI — injeta selector + botões na barra de filtros do RACI
+  function ensureUI(){
+    const filters = document.querySelector('#vRaci .raci-filters');
+    if (!filters) return;
+    if (document.getElementById('raciScenarioWrap')) {
+      renderScenarioSelect();
+      return;
+    }
+    const wrap = document.createElement('div');
+    wrap.id = 'raciScenarioWrap';
+    wrap.style.cssText = 'display:flex;align-items:center;gap:6px;margin-left:auto;padding-left:12px;border-left:1px solid #D8D2E8;';
+    wrap.innerHTML = `
+      <label style="font-size:11px;font-weight:700;color:#4A4650;text-transform:uppercase;letter-spacing:.8px;">Cenário</label>
+      <select id="raciScenario" style="padding:5px 8px;border:1px solid #D8D2E8;border-radius:4px;background:#fff;font-size:12px;min-width:160px;" onchange="cbSwitchScenario(this.value)"></select>
+      <button type="button" title="Novo cenário (em branco)" onclick="cbNewScenario()" style="background:transparent;border:1px solid #D8D2E8;border-radius:4px;padding:4px 8px;cursor:pointer;font-size:12px;color:var(--cb-coral);font-weight:700;">+ Novo</button>
+      <button type="button" title="Duplicar cenário atual" onclick="cbNewScenario({duplicate:true})" style="background:transparent;border:1px solid #D8D2E8;border-radius:4px;padding:4px 8px;cursor:pointer;font-size:12px;color:#4A4650;">Duplicar</button>
+      <button type="button" title="Renomear cenário atual" onclick="cbRenameScenario()" style="background:transparent;border:1px solid #D8D2E8;border-radius:4px;padding:4px 8px;cursor:pointer;font-size:12px;color:#4A4650;">Renomear</button>
+      <button type="button" title="Excluir cenário atual" onclick="cbDeleteScenario()" style="background:transparent;border:1px solid #FECACA;border-radius:4px;padding:4px 8px;cursor:pointer;font-size:12px;color:#B91C1C;">Excluir</button>
+    `;
+    filters.appendChild(wrap);
+    renderScenarioSelect();
+  }
+
+  function renderScenarioSelect(){
+    const sel = document.getElementById('raciScenario');
+    if (!sel) return;
+    ensureScenarios();
+    sel.innerHTML = window.RACI_SCENARIOS.map(s =>
+      `<option value="${s.id}" ${s.id === window.CURRENT_SCENARIO_ID ? 'selected' : ''}>${(s.name || '(sem nome)').replace(/</g,'&lt;')}</option>`
+    ).join('');
+  }
+
+  // Patch: toda vez que buildRaciTable roda, garantir que UI de cenários exista
+  function hookBuild(){
+    if (typeof window.buildRaciTable !== 'function') return false;
+    if (window.buildRaciTable.__cbScenarioHooked) return true;
+    const orig = window.buildRaciTable;
+    window.buildRaciTable = function(){
+      ensureScenarios();
+      ensureActIds();
+      // Se ainda não aplicamos o cenário atual nesta sessão, aplica
+      if (!window.__cbRaciScenarioApplied){
+        window.cbApplyCurrentScenario({ silent: true });
+        window.__cbRaciScenarioApplied = true;
+      }
+      const r = orig.apply(this, arguments);
+      ensureUI();
+      return r;
+    };
+    window.buildRaciTable.__cbScenarioHooked = true;
+    return true;
+  }
+
+  function boot(){
+    ensureScenarios();
+    ensureActIds();
+    if (!hookBuild()){
+      setTimeout(boot, 300);
+      return;
+    }
+    // Se a view RACI já está ativa, re-renderiza
+    const vRaci = document.getElementById('vRaci');
+    if (vRaci && vRaci.classList.contains('active')){
+      if (typeof raciBuilt !== 'undefined'){ raciBuilt = false; }
+      if (typeof buildRaciTable === 'function') buildRaciTable();
+    }
+  }
+
+  if (document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', () => setTimeout(boot, 800));
+  } else {
+    setTimeout(boot, 800);
+  }
+})();
+</script>
+
 <script id="cb-onda-h-boot">
 (function(){
   const svg = d => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
@@ -8125,6 +8355,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       plano: [
         { view:'gantt', lbl:'Gantt' },
         { view:'raci', lbl:'RACI' },
+        { view:'planner', lbl:'Planner', icon:'M3 6h7v7H3zM14 6h7v4h-7zM14 13h7v5h-7zM3 15h7v3H3z' },
         { view:'equipe', lbl:'Equipe' },
         { view:'fases', lbl:'Sprints' },
         { view:'cadencia', lbl:'Cadência' },
@@ -8327,6 +8558,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     plano: [
       { view:'gantt',    lbl:'Gantt',    icon:'M8 6h13M8 12h9M8 18h13M3 6h.01M3 12h.01M3 18h.01' },
       { view:'raci',     lbl:'RACI',     icon:'M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18' },
+      { view:'planner',  lbl:'Planner',  icon:'M3 6h7v7H3zM14 6h7v4h-7zM14 13h7v5h-7zM3 15h7v3H3z' },
       { view:'equipe',   lbl:'Equipe',   icon:'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75' },
       { view:'fases',    lbl:'Sprints',  icon:'M4 20l4-4 6 6 6-8M14 4h6v6' },
       { view:'cadencia', lbl:'Cadência', icon:'M8 2v4M16 2v4M3 10h18M5 6h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z' },
@@ -8346,7 +8578,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     ],
   };
 
-  const VIEW2GROUP = { gantt:'plano', raci:'plano', equipe:'plano', fases:'plano', cadencia:'plano', visao:'dashboard', maturidade:'plano' };
+  const VIEW2GROUP = { gantt:'plano', raci:'plano', equipe:'plano', fases:'plano', cadencia:'plano', planner:'plano', visao:'dashboard', maturidade:'plano' };
 
   const svg = d => `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="${d}"/></svg>`;
   let curGroup = 'plan';
@@ -15286,6 +15518,57 @@ Edge Function 'insights-ia' — ver arquivo insights-ia_index.ts no mesmo diret�
     setTimeout(cbirInit, 1500);
     setTimeout(cbirInit, 3000);
   }
+})();
+</script>
+
+<!-- ═══════════════════════════════════════════════════════════
+     Persistência de navegação — mantém a última view ao recarregar
+     ═══════════════════════════════════════════════════════════ -->
+<script id="cb-view-persist">
+(function(){
+  const KEY = 'cbLastView';
+
+  // 1. Envolve setView para salvar a cada troca
+  function hookSetView(){
+    const orig = window.setView;
+    if (!orig || orig.__cbPersistHooked) return false;
+    const wrap = function(v){
+      try { if (v && typeof v === 'string') localStorage.setItem(KEY, v); } catch(e){}
+      return orig.apply(this, arguments);
+    };
+    wrap.__cbPersistHooked = true;
+    // preserva flags de wrappers anteriores
+    Object.keys(orig).forEach(k => { try { wrap[k] = orig[k]; } catch(e){} });
+    window.setView = wrap;
+    return true;
+  }
+
+  // Retenta hookar — setView pode ser reatribuída por outros blocos ao longo do boot
+  let attempts = 0;
+  const hookInt = setInterval(() => {
+    if (hookSetView() || ++attempts > 40) clearInterval(hookInt);
+  }, 200);
+
+  // 2. Restaura a última view após o boot do app
+  function restore(){
+    let v = null;
+    try { v = localStorage.getItem(KEY); } catch(e){}
+    if (!v) return;
+    // Se já estamos nela, não faz nada
+    if (window.currentView === v) return;
+    if (typeof window.setView === 'function'){
+      try { window.setView(v); } catch(e){ console.warn('[cb-view-persist] restore falhou', e); }
+    }
+  }
+  // dá tempo pro restante do boot rodar
+  const start = Date.now();
+  const restInt = setInterval(() => {
+    if (typeof window.setView === 'function' && document.getElementById('app')){
+      clearInterval(restInt); restore();
+    } else if (Date.now() - start > 8000){
+      clearInterval(restInt);
+    }
+  }, 200);
 })();
 </script>
 
